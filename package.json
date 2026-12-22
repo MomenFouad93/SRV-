@@ -1,0 +1,15 @@
+{
+  "name": "srv-plus",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SRV+ employee benefits portal",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/server.js",
+    "setup": "node --disable-warning=ExperimentalWarning server/setup.js",
+    "demo": "node --disable-warning=ExperimentalWarning server/demo.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "build:demo": "node tools/build-demo.js"
+  }
+}

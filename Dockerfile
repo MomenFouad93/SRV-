@@ -1,0 +1,13 @@
+FROM node:22-alpine
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080 SRV_DATA_DIR=/data SRV_PRIVATE_DIR=/data/private
+WORKDIR /app
+COPY package.json ./
+COPY core ./core
+COPY server ./server
+COPY public ./public
+RUN mkdir /data && chown node:node /data
+USER node
+VOLUME /data
+EXPOSE 8080
+HEALTHCHECK CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+CMD ["node", "--disable-warning=ExperimentalWarning", "server/server.js"]

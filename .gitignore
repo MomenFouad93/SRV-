@@ -1,0 +1,15 @@
+data/
+data-demo/
+private/*
+!private/README.md
+.env
+*.key
+*.db*
+*.xlsx
+*.xls
+*.csv
+*.pem
+*.pfx
+dist/
+node_modules/
+.DS_Store

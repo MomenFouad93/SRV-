@@ -1,0 +1,6 @@
+// Builds the browser-only demo into dist/ for GitHub Pages. Invented data only.
+import fs from 'node:fs'; import path from 'node:path';
+const root = path.resolve(import.meta.dirname, '..'), d = path.join(root, 'dist'); fs.rmSync(d, { recursive: true, force: true }); fs.cpSync(path.join(root, 'public'), d, { recursive: true });
+for (const f of ['core', 'crypto', 'qr', 'xlsx', 'seed']) fs.copyFileSync(path.join(root, 'core', f + '.js'), path.join(d, f + '.js'));
+const p = path.join(d, 'index.html'), csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'";
+fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('<html ', '<html data-demo="1" ').replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="${csp}">`).replace('<title>SRV+</title>', '<title>SRV+ demo</title>')); fs.writeFileSync(path.join(d, '.nojekyll'), ''); console.log('Demo built in dist/');

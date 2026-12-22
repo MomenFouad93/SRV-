@@ -1,0 +1,14 @@
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm test
+      - name: No employee data in the repository
+        run: "! git ls-files | grep -Ei '\\.(xlsx|xls|csv|db|key|pem|pfx)$|^\\.env$' && ! git grep -nIE '[A-Za-z.]+@servier\\.com'"

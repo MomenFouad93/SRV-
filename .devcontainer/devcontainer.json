@@ -1,0 +1,7 @@
+{
+  "name": "SRV+ demo",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+  "forwardPorts": [3000],
+  "portsAttributes": { "3000": { "label": "SRV+ demo", "onAutoForward": "openBrowser" } },
+  "postAttachCommand": "PUBLIC_URL=https://${CODESPACE_NAME}-3000.app.github.dev npm run demo"
+}
