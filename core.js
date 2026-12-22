@@ -6,7 +6,7 @@ import { readXlsx, writeXlsx } from './xlsx.js';
 export const PERMS = ['offers.manage', 'news.manage', 'benefits.manage', 'partners.manage', 'tickets.manage', 'budget.manage', 'points.manage', 'users.manage', 'insights.view', 'audit.view', 'settings.manage', 'roles.manage'];
 export const STATUSES = ['submitted', 'review', 'approved', 'rejected', 'closed'];
 const OPEN = ['submitted', 'review'], TYPES = ['flexi', 'points', 'interest', 'suggestion', 'question'];
-const MIN = 6e4, DAY = 864e5, LOCK_FAILS = 5, LOCK_MIN = 15;
+const MIN = 6e4, DAY = 864e5, LOCK_MIN = 15;
 class Err extends Error { constructor(status, c, extra) { super(c); this.status = status; this.extra = extra; } }
 const bad = (c, extra) => { throw new Err(400, c, extra); };
 const DF = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }), hours = new Map();
@@ -26,8 +26,8 @@ export const defaultSettings = () => ({
   policyAr: '1. لكل موظف مستحق ميزانية فليكسي ثابتة لسنة المزايا.\n2. تُصرف الميزانية في الباقات الثلاث الموضحة في المحفظة فقط.\n3. تُرسل الطلبات من خلال ‎SRV+‎ مع المبلغ والتاريخ المطلوب والسبب.\n4. تسجل الموارد البشرية قرارها على كل طلب هنا.\n\nنص مؤقت يُستبدل بسياسة الموارد البشرية المعتمدة.',
   values: [{ en: 'Care', ar: 'الاهتمام' }, { en: 'Dare to innovate', ar: 'الجرأة على الابتكار' }, { en: 'Grow by sharing', ar: 'النمو بالمشاركة' }, { en: 'Commit to succeed', ar: 'الالتزام بالنجاح' }],
   sections: { points: true, news: true, offers: true, benefits: true, wallet: true, card: true, requests: true, suggest: true, likes: true },
-  cardMode: 'live', sessionMin: 30, mfaAdmins: false, replyDays: 0, codeDays: 30, initialMode: 'code', initialPassword: '',
-  notify: { flexi: true, points: true, interest: true, suggestion: true, question: true, wish: false, redeem: false, decision: true }
+  cardMode: 'live', sessionMin: 30, mfaAdmins: false, maxTries: 3, replyDays: 0, codeDays: 30, initialMode: 'code', initialPassword: '',
+  notify: { flexi: true, points: true, interest: true, suggestion: true, question: true, access: true, wish: false, redeem: false, decision: true }
 });
 export const defaultRoles = () => [
   { id: 'admin', en: 'Administrator', ar: 'مدير النظام', perms: PERMS, system: true },
@@ -50,7 +50,10 @@ export function createCore(ctx) {
   const { store: db, log } = ctx, routes = [], fails = new Map();
   const R = (spec, perm, fn, opt = {}) => { const [method, path] = spec.split(' '); routes.push({ spec, method, parts: path.split('/').slice(1), perm, fn, ...opt }); };
   const settings = async () => { const D = defaultSettings(), s = { ...D, ...await db.get('settings', 'main') }; s.sections = { ...D.sections, ...s.sections }; s.notify = { ...D.notify, ...s.notify }; return s; };
-  const pub = u => ({ id: u.id, name: u.name, email: u.email, dept: u.dept, title: u.title, role: u.role, budget: u.budget, active: u.active, lang: u.lang, lastLogin: u.lastLogin, started: !!u.hash, rev: u.rev || 0, locked: (u.lockUntil || 0) > ctx.now(), mfa: !!u.totp, codeUntil: u.temp ? u.tempExp : 0, cardOff: !!u.cardOff });
+  // Employees stay locked until an administrator opens the account. Administrators open again after 15 minutes, so nobody can lock all of them out.
+  const isLocked = (u, dev) => !!u.lock && (u.role !== 'admin' || (u.lockUntil || 0) > ctx.now()) && (!dev || u.lock === 'own');
+  const unlock = u => { u.lock = ''; u.lockUntil = 0; u.fails = 0; u.devFails = 0; };
+  const pub = u => ({ id: u.id, name: u.name, email: u.email, dept: u.dept, title: u.title, role: u.role, budget: u.budget, active: u.active, lang: u.lang, lastLogin: u.lastLogin, started: !!u.hash, rev: u.rev || 0, locked: isLocked(u), mfa: !!u.totp, codeUntil: u.temp ? u.tempExp : 0, cardOff: !!u.cardOff });
   const audit = (q, action, target = '', detail = '', userId) => log.append({ at: ctx.now(), userId: userId ?? q.user?.id ?? '', action, target: String(target), detail: String(detail).slice(0, 500), ip: q.ip || '', ua: str(q.ua, 160) });
   const limited = (k, max, win) => { const t = ctx.now(), a = (fails.get(k) || []).filter(x => t - x < win); fails.set(k, a); if (fails.size > 5000) fails.clear(); return a.length >= max; };
   const strike = k => fails.set(k, [...fails.get(k) || [], ctx.now()]);
@@ -81,12 +84,18 @@ export function createCore(ctx) {
     if (!wantMail) return true; const en = item.titleEn || item.titleAr, ar = item.titleAr || item.titleEn, to = list.map(u => u.email).filter(Boolean);
     for (let i = 0; i < to.length; i += 100) await email('', `SRV+ | ${en}`, `${en}\n\nThere is something new in your benefits. Open SRV+ to see it.\n\n${ar}\nيوجد جديد في مزاياك. افتح \u200eSRV+\u200e لمشاهدته.`, to.slice(i, i + 100)); await audit(q, 'email.news', item.id || '', `${en}: ${to.length} people`); return true;
   };
-  const newCode = async (u, s) => { const c = s.initialMode === 'shared' && !(await permsOf(u)).length ? s.initialPassword : code(4) + '-' + code(4); u.temp = b64u(await hmac(ctx.key, `temp|${u.id}|${c.toUpperCase().replace(/[^A-Z0-9]/g, '')}`)); u.tempExp = ctx.now() + s.codeDays * DAY; u.hash = ''; u.fails = 0; u.lockUntil = 0; return c; };
+  const askAccess = async (q, u, s, kind) => {
+    if ((await db.all('access')).some(x => x.userId === u.id && x.status === 'open')) return; const c = await db.get('counters', 'access') || { id: 'access', n: 0 }; c.n++; await db.put('counters', c);
+    const id = 'ACC-' + String(c.n).padStart(4, '0'); await db.put('access', { id, userId: u.id, name: u.name, kind, at: ctx.now(), ip: q.ip || '', status: 'open' }); await audit(q, 'access.request', id, kind, u.id);
+    for (const a of await holders('users.manage')) if (a.id !== u.id && (u.role !== 'admin' || a.role === 'admin')) { await notify(a.id, 'access', { ref: id, name: u.name, type: kind }); if (s.notify.access) await email(a.email, `SRV+ | ${id}: ${kind === 'locked' ? 'account locked' : 'sign-in help'}`, `${u.name} ${kind === 'locked' ? 'is locked out after too many wrong passwords.' : 'asked for help to sign in.'}\nOpen SRV+ > Admin > People to help.\n\n${u.name}: ${kind === 'locked' ? 'الحساب مغلق بعد محاولات خاطئة.' : 'طلب مساعدة في الدخول.'}\nافتح \u200eSRV+\u200e > الإدارة > الموظفون.`); }
+  };
+  const closeAccess = async (q, uid, how) => { for (const x of await db.all('access')) if (x.userId === uid && x.status === 'open') await db.put('access', { ...x, status: 'done', how, by: q.user?.name || '', doneAt: ctx.now() }); };
+  const newCode = async (u, s, personal) => { const c = !personal && s.initialMode === 'shared' && !(await permsOf(u)).length ? s.initialPassword : code(4) + '-' + code(4); u.temp = b64u(await hmac(ctx.key, `temp|${u.id}|${c.toUpperCase().replace(/[^A-Z0-9]/g, '')}`)); u.tempExp = ctx.now() + s.codeDays * DAY; u.hash = ''; unlock(u); return c; };
   const endSessions = async (uid, keep) => { for (const x of await db.all('sessions')) if (x.userId === uid && x.id !== keep) await db.del('sessions', x.id); };
   const mustDo = async (u, s, how) => how !== 'sso' && !u.hash ? 'password' : !u.noticeAt ? 'notice' : how !== 'sso' && s.mfaAdmins && u.role === 'admin' && !u.totp ? 'mfa' : '';
   const openSession = async (q, u, how) => {
     const token = random(32), t = ctx.now(); for (const x of await db.all('sessions')) if (x.exp < t) await db.del('sessions', x.id);
-    await db.put('sessions', { id: await sha(token), how: how === 'Microsoft account' ? 'sso' : 'local', userId: u.id, at: t, seen: t, exp: t + 12 * 60 * MIN }); u.lastLogin = t; u.fails = 0; u.lockUntil = 0; await db.put('users', u);
+    await db.put('sessions', { id: await sha(token), how: how === 'Microsoft account' ? 'sso' : 'local', userId: u.id, at: t, seen: t, exp: t + 12 * 60 * MIN }); u.lastLogin = t; unlock(u); await db.put('users', u); await closeAccess(q, u.id, 'signed in');
     await audit(q, 'login', '', how, u.id); return token;
   };
   const xlsx = (name, sheets) => ({ file: { name, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes: writeXlsx(sheets) } });
@@ -104,8 +113,8 @@ export function createCore(ctx) {
     if (ctx.ssoOnly) throw new Err(403, 'ssoOnly');
     const id = str(q.body.visa, 20).toUpperCase(), pass = String(q.body.password ?? '').slice(0, 200), ipKey = 'ip|' + q.ip;
     const u = VISA.test(id) ? await db.get('users', id) : null, t = ctx.now(), dev = u ? await knownDevice(id, q.device) : ''; // a browser this person used before is not affected by other people's wrong tries
-    if (dev ? limited('dv|' + dev, 10, 15 * MIN) : limited(ipKey, 300, 15 * MIN)) { await once(q, (dev || q.ip), 'login.blocked', u ? id : 'unknown', dev ? 'too many failures from this browser' : 'too many failures from this address'); return { status: 429, body: { error: 'tooMany' } }; }
-    if (u && !dev && u.lockUntil > t) { await once(q, 'lk|' + id, 'login.blocked', id, 'account locked', id); return { status: 423, body: { error: 'locked', min: Math.ceil((u.lockUntil - t) / MIN) } }; }
+    if (!dev && limited(ipKey, 300, 15 * MIN)) { await once(q, q.ip, 'login.blocked', u ? id : 'unknown', 'too many failures from this address'); return { status: 429, body: { error: 'tooMany' } }; }
+    if (u && isLocked(u, dev)) { await once(q, 'lk|' + id, 'login.blocked', id, 'account locked', id); return { status: 423, body: { error: u.role === 'admin' ? 'lockedShort' : 'locked' } }; }
     let ok = false;
     if (u?.temp && u.tempExp > t) ok = same(u.temp, b64u(await hmac(ctx.key, `temp|${id}|${pass.toUpperCase().replace(/[^A-Z0-9]/g, '')}`)));
     else ok = await ctx.pw.verify(pass, u?.hash || ''); // runs the slow hash even for unknown users
@@ -114,11 +123,13 @@ export function createCore(ctx) {
       const step = Math.floor(t / 30000); ok = false; for (const x of [step, step - 1, step + 1]) if (x > (u.totpStep || 0) && same(c, await totp(u.totp, x))) { ok = true; u.totpStep = x; break; }
     }
     if (!ok || !u.active) {
-      strike(dev ? 'dv|' + dev : ipKey); if (u && !dev) { u.fails = (u.fails || 0) + 1; if (u.fails >= LOCK_FAILS) { u.lockUntil = t + LOCK_MIN * MIN; u.fails = 0; } await db.put('users', u); }
-      await audit(q, 'login.failed', u ? id : 'unknown', u && !u.active ? 'disabled account' : u?.lockUntil > t ? 'account locked now' : '', u?.id || ''); return { status: 401, body: { error: 'login' } };
+      if (!dev) strike(ipKey); let left; const s = await settings(); if (u && u.active) { const k = dev ? 'devFails' : 'fails'; u[k] = (u[k] || 0) + 1; left = s.maxTries - u[k]; if (left <= 0) { u.lock = dev ? 'own' : 'other'; u.lockUntil = t + LOCK_MIN * MIN; u[k] = 0; } await db.put('users', u); if (left <= 0) await askAccess(q, u, s, 'locked'); }
+      await audit(q, 'login.failed', u ? id : 'unknown', u && !u.active ? 'disabled account' : left <= 0 ? 'account locked now' : '', u?.id || ''); return left <= 0 ? { status: 423, body: { error: u.role === 'admin' ? 'lockedShort' : 'locked' } } : { status: 401, body: { error: 'login', tries: left } };
     }
     const n = dev || random(12); return { session: await openSession(q, u, u.hash ? 'password' : 'first sign-in code'), device: `${id}.${n}.${await deviceSig(id, n)}`, body: { ok: true } };
   });
+  // Same answer for every VISA number, so it does not show who has an account.
+  R('POST /public/help', null, async q => { const k = 'hp|' + q.ip; if (limited(k, 20, 15 * MIN)) return { status: 429, body: { error: 'tooMany' } }; strike(k); const id = str(q.body.visa, 20).toUpperCase(), u = VISA.test(id) ? await db.get('users', id) : null; if (u?.active) await askAccess(q, u, await settings(), isLocked(u) ? 'locked' : 'help'); return { ok: true }; });
   R('GET /public/config', null, async () => ({ sso: !!ctx.sso, ssoOnly: !!ctx.ssoOnly }));
   R('POST /logout', 'self', async q => { await db.del('sessions', q.session.id); await audit(q, 'logout'); return { session: '' }; }, { early: true });
   R('GET /me', 'self', async q => { const s = q.s; return { user: pub(q.user), perms: q.perms, must: q.must, demo: !!ctx.demo, sso: q.session.how === 'sso', settings: { currency: s.currency, year: s.year, baskets: s.baskets, policyEn: s.policyEn, policyAr: s.policyAr, values: s.values, replyDays: s.replyDays, sections: s.sections, cardMode: s.cardMode, sessionMin: s.sessionMin } }; }, { early: true });
@@ -261,7 +272,7 @@ export function createCore(ctx) {
   R('GET /admin/tickets.xlsx', 'tickets.manage', async q => { await audit(q, 'export', 'tickets'); return xlsx('SRV_Plus_Requests.xlsx', [await sheetTickets()]); });
 
   // ---------- people, budgets, roles ----------
-  R('GET /admin/users', 'users.manage|budget.manage|roles.manage', async q => { const led = (await db.all('ledger')).filter(l => l.year === q.s.year); return { roles: await db.all('roles'), users: (await db.all('users')).map(u => ({ ...pub(u), used: r2(led.filter(l => l.userId === u.id).reduce((a, l) => a + l.amount, 0)) })).sort((a, b) => a.name.localeCompare(b.name)) }; });
+  R('GET /admin/users', 'users.manage|budget.manage|roles.manage', async q => { const led = (await db.all('ledger')).filter(l => l.year === q.s.year); const acc = q.perms.includes('users.manage') ? (await db.all('access')).sort((a, b) => b.at - a.at) : []; return { access: [...acc.filter(x => x.status === 'open'), ...acc.filter(x => x.status !== 'open').slice(0, 10)], roles: await db.all('roles'), users: (await db.all('users')).map(u => ({ ...pub(u), used: r2(led.filter(l => l.userId === u.id).reduce((a, l) => a + l.amount, 0)) })).sort((a, b) => a.name.localeCompare(b.name)) }; });
   const makeUser = (b, s) => ({ id: b.id, name: b.name, email: b.email, dept: b.dept || '', title: b.title || '', role: 'employee', budget: b.budget ?? s.defaultBudget, active: true, hash: '', temp: '', lang: '', cardId: code(10), cardRev: 0, created: ctx.now() });
   R('POST /admin/users', 'users.manage|budget.manage|roles.manage', async q => {
     const b = q.body, id = str(b.id, 20).toUpperCase(), can = p => q.perms.includes(p); if (!VISA.test(id)) bad('visa'); let u = await db.get('users', id), c; const isNew = !u; if (isNew) adminOnly(q); if (isNew && !b.create) throw new Err(404, 'notFound'); if (!isNew && b.create) bad('exists');
@@ -277,12 +288,13 @@ export function createCore(ctx) {
   R('DELETE /admin/users/:id', 'users.manage', async q => {
     const u = await db.get('users', q.id); if (!u) throw new Err(404, 'notFound'); if (u.id === q.user.id) bad('self'); if (u.role === 'admin') await keepAdmin(u);
     for (const t of await db.all('tickets')) if (t.userId === u.id && OPEN.includes(t.status)) { await db.put('tickets', { ...t, status: 'closed', updated: ctx.now(), closedAt: ctx.now() }); await audit(q, 'ticket.closed', t.id, 'employee left'); }
-    for (const c of ['likes', 'wish']) for (const x of await db.all(c)) if (x.userId === u.id) await db.del(c, x.id); await db.del('notifs', u.id); await endSessions(u.id);
+    for (const c of ['likes', 'wish']) for (const x of await db.all(c)) if (x.userId === u.id) await db.del(c, x.id); await db.del('notifs', u.id); await endSessions(u.id); await closeAccess(q, u.id, 'removed');
     await db.put('leavers', { id: u.id, name: u.name, dept: u.dept, at: ctx.now(), by: q.user.id }); await db.del('users', u.id); await audit(q, 'user.remove', u.id, u.name);
   }, { adminOnly: true });
   R('POST /admin/users/:id/:op', 'users.manage', async q => {
     const u = await db.get('users', q.id); if (!u) throw new Err(404, 'notFound'); await checkUserEdit(q, u); const op = oneOf(q.op, ['code', 'unlock', 'signout', 'card', 'mfa']); let c;
-    if (op === 'code') { if (u.id === q.user.id) bad('self'); c = await newCode(u, q.s); await endSessions(u.id); } if (op === 'unlock') { u.lockUntil = 0; u.fails = 0; } if (op === 'signout') await endSessions(u.id, q.session.id); if (op === 'card') u.cardRev = (u.cardRev || 0) + 1; if (op === 'mfa') { if (u.id === q.user.id) bad('self'); u.totp = ''; await endSessions(u.id); }
+    if (op === 'code') { if (u.id === q.user.id) bad('self'); c = await newCode(u, q.s, true); await endSessions(u.id); await closeAccess(q, u.id, 'new code'); await email(u.email, 'SRV+ | Your new sign-in code', `An administrator opened your account.\nOne-time code: ${c}\nSign in with your VISA number and this code, then choose a new password. Do not share it.\n\nفتح مدير النظام حسابك.\nكود الدخول لمرة واحدة: ${c}\nادخل برقم الفيزا وهذا الكود ثم اختر كلمة مرور جديدة. لا تشاركه مع أحد.`); }
+    if (op === 'unlock') { unlock(u); await closeAccess(q, u.id, 'unlocked'); await email(u.email, 'SRV+ | Your account is open again', 'An administrator unlocked your account. Sign in with your current password.\nIf you did not try to sign in, tell HR.\n\nفتح مدير النظام حسابك. ادخل بكلمة المرور الحالية.\nإذا لم تكن أنت من حاول الدخول فأبلغ الموارد البشرية.'); } if (op === 'signout') await endSessions(u.id, q.session.id); if (op === 'card') u.cardRev = (u.cardRev || 0) + 1; if (op === 'mfa') { if (u.id === q.user.id) bad('self'); u.totp = ''; await endSessions(u.id); }
     await db.put('users', u); await audit(q, 'user.' + op, u.id); return { code: c };
   });
   const codesFile = rows => xlsx('SRV_Plus_First_Sign_In_Codes_CONFIDENTIAL.xlsx', [{ name: 'Codes', rows: [['Name', 'VISA (username)', 'Email', 'One-time code'], ...rows] }]);
@@ -320,7 +332,7 @@ export function createCore(ctx) {
   R('GET /admin/settings', 'settings.manage', async q => { const o = await db.all('outbox'); return { settings: { ...q.s, initialPassword: q.perms.includes('users.manage') ? q.s.initialPassword : '' }, mail: { recent: o.sort((a, b) => b.at - a.at).slice(0, 15).map(m => ({ at: m.at, to: m.bcc ? m.bcc.length : m.to, subject: m.subject, status: m.status, error: m.error })), mode: ctx.mailMode || 'off', queued: o.filter(x => x.status === 'queued').length, sent: o.filter(x => x.status === 'sent').length, failed: o.filter(x => x.status === 'failed').length } }; });
   R('POST /admin/settings', 'settings.manage', async q => {
     const s = q.s, b = { ...s, ...q.body }, flags = (o, d, was) => Object.fromEntries(Object.keys(d).map(k => [k, !!((o || {})[k] ?? was[k])])); stale(s.rev, b.rev); const D = defaultSettings();
-    const n = { id: 'main', rev: (s.rev || 0) + 1, currency: str(b.currency, 5) || 'EGP', defaultBudget: num(b.defaultBudget), year: Math.floor(num(b.year, 2100)), baskets: s.baskets.map((x, i) => ({ id: x.id, en: str(b.baskets?.[i]?.en, 60) || x.en, ar: str(b.baskets?.[i]?.ar, 60) || x.ar })), policyEn: str(b.policyEn, 10000), policyAr: str(b.policyAr, 10000), sections: flags(b.sections, D.sections, s.sections), notify: flags(b.notify, D.notify, s.notify), cardMode: oneOf(b.cardMode, ['live', 'static']), sessionMin: Math.min(240, Math.max(5, Math.floor(num(b.sessionMin)))), initialMode: oneOf(b.initialMode ?? s.initialMode, ['code', 'shared']), initialPassword: str(b.initialPassword, 40) || s.initialPassword, values: s.values.map((x, i) => ({ en: str(b.values?.[i]?.en, 60) || x.en, ar: str(b.values?.[i]?.ar, 60) || x.ar })), replyDays: Math.min(60, Math.floor(num(b.replyDays))), codeDays: Math.min(90, Math.max(1, Math.floor(num(b.codeDays)))), mfaAdmins: !!b.mfaAdmins };
+    const n = { id: 'main', rev: (s.rev || 0) + 1, currency: str(b.currency, 5) || 'EGP', defaultBudget: num(b.defaultBudget), year: Math.floor(num(b.year, 2100)), baskets: s.baskets.map((x, i) => ({ id: x.id, en: str(b.baskets?.[i]?.en, 60) || x.en, ar: str(b.baskets?.[i]?.ar, 60) || x.ar })), policyEn: str(b.policyEn, 10000), policyAr: str(b.policyAr, 10000), sections: flags(b.sections, D.sections, s.sections), notify: flags(b.notify, D.notify, s.notify), cardMode: oneOf(b.cardMode, ['live', 'static']), sessionMin: Math.min(240, Math.max(5, Math.floor(num(b.sessionMin)))), initialMode: oneOf(b.initialMode ?? s.initialMode, ['code', 'shared']), initialPassword: str(b.initialPassword, 40) || s.initialPassword, values: s.values.map((x, i) => ({ en: str(b.values?.[i]?.en, 60) || x.en, ar: str(b.values?.[i]?.ar, 60) || x.ar })), maxTries: Math.min(10, Math.max(3, Math.floor(num(b.maxTries)))), replyDays: Math.min(60, Math.floor(num(b.replyDays))), codeDays: Math.min(90, Math.max(1, Math.floor(num(b.codeDays)))), mfaAdmins: !!b.mfaAdmins };
     if (n.year < 2020) bad('number'); if (n.initialMode === 'shared' && n.initialPassword.replace(/[^A-Za-z0-9]/g, '').length < 4) bad('initial'); await db.put('settings', n); await audit(q, 'settings.update', '', Object.keys(n).filter(k => k !== 'rev' && JSON.stringify(n[k]) !== JSON.stringify(s[k])).map(k => k === 'initialPassword' ? 'first password changed' : `${k}: ${JSON.stringify(s[k]).slice(0, 80)} > ${JSON.stringify(n[k]).slice(0, 80)}`).join('; '));
   });
 
