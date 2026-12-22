@@ -6,6 +6,8 @@
 |---|---|
 | Passwords | scrypt (N=32768) with a random salt. Minimum 10 characters; names, VISA numbers and common patterns are refused |
 | First sign-in | A different random one-time code per person. It expires, and it stops working once the person sets a password |
+| Shared first password | Optional. Until a person signs in for the first time, a colleague who knows their VISA number could sign in as them. Use it for a trial and start all accounts quickly, or use different codes. It is never used for accounts with extra access |
+| Joiners and leavers | Only administrators add, import or remove employees. Removing one ends every session and stops the card at once |
 | Wrong passwords | Account locked for 15 minutes after 5 tries. A browser the person already used keeps working, so nobody can lock out a colleague on purpose. Failures per network address are also limited |
 | Two-step sign-in | Authenticator app codes. Settings can require it for administrators |
 | Sessions | Random token, stored hashed. HttpOnly and SameSite=Strict cookie, idle limit, 12-hour maximum |

@@ -19,7 +19,7 @@ SRV+ keeps one process per database. That fits a few hundred people; it is not b
 
 1. An App Service or a virtual machine with persistent disk, and an internal web address with a certificate.
 2. An Entra app registration. Redirect address: `https://<address>/auth/callback`. Sign-in permissions: `openid`, `profile`, `email`.
-3. For email: the application permission `Mail.Send`, limited to the one shared mailbox.
+3. For email: permission to send from one shared mailbox. The exact request is in [OUTLOOK.md](OUTLOOK.md).
 4. A Key Vault secret for the master key.
 5. A security review and penetration test before opening it to everyone.
 

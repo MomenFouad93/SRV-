@@ -9,7 +9,7 @@ export function createServer(app, conf = cfg) {
   const name = conf.secure ? '__Host-srv' : 'srv', H = { ...HEAD, ...(conf.secure ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}) };
   const cookie = (v, age) => `${name}=${v}; Path=/; HttpOnly; SameSite=Strict${conf.secure ? '; Secure' : ''}; Max-Age=${age}`;
   const sso = conf.entra ? oidc(conf, app) : null, stat = new Map(), pub = path.join(conf.root, 'public');
-  for (const f of fs.readdirSync(pub)) if (TYPES[path.extname(f)] && f !== 'demo.js') stat.set('/' + f, path.join(pub, f)); stat.set('/', path.join(pub, 'index.html')); stat.set('/qr.js', path.join(conf.root, 'core', 'qr.js'));
+  for (const f of fs.readdirSync(pub)) if (TYPES[path.extname(f)] && f !== 'demo.js') stat.set('/' + f, path.join(pub, f)); stat.set('/', path.join(pub, 'index.html')); for (const f of ['qr', 'xlsx', 'pptx']) stat.set(`/${f}.js`, path.join(conf.root, 'core', f + '.js'));
   const fn = async (req, res) => {
     const send = (s, body, h = {}) => { res.writeHead(s, { ...H, ...h }); res.end(body); }, json = (s, o, h = {}) => send(s, JSON.stringify(o), { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...h });
     try {
@@ -26,7 +26,7 @@ export function createServer(app, conf = cfg) {
       if (req.method !== 'GET') {
         // CSRF: same-site cookie + custom header + same-origin check
         const o = req.headers.origin, oh = o && URL.canParse(o) ? new URL(o).host : ''; if (req.headers['x-srv'] !== '1' || (o && oh !== req.headers.host && o !== conf.publicUrl)) return json(403, { error: 'origin' });
-        const max = ck[name] && ['/api/admin/files', '/api/admin/users.import'].includes(url.pathname) ? 7.5e6 : 65536; let n = 0; const parts = [];
+        const max = ck[name] && ['/api/files', '/api/admin/files', '/api/admin/users.import'].includes(url.pathname) ? 7.5e6 : 65536; let n = 0; const parts = [];
         for await (const c of req) { n += c.length; if (n > max) return json(413, { error: 'fileSize' }, { Connection: 'close' }); parts.push(c); } if (n) try { body = JSON.parse(Buffer.concat(parts)); } catch { return json(400, { error: 'value' }); }
       }
       const r = await app.core.handle({ method: req.method, path: url.pathname.slice(4), query: Object.fromEntries(url.searchParams), body, token: ck[name], device: ck[name + 'd'], ip, ua });
@@ -43,7 +43,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   const app = await boot(); app.ctx.mail = startMailer(app, cfg);
   if (app.ctx.demo && !(await app.store.all('users')).length) { const { seed } = await import('../core/seed.js'); await app.store.tx(() => seed(app)); }
   if (!(await app.store.all('users')).length) { console.error('No employees yet. Run: npm run setup'); process.exit(1); }
-  const daily = async () => { try { app.backup(14); if (cfg.reportDir) { const f = path.join(cfg.reportDir, 'SRV_Plus_Report.xlsx'); fs.writeFileSync(f + '.tmp', await app.core.report()); fs.renameSync(f + '.tmp', f); } } catch (e) { console.error('Backup/report failed:', e.message); } };
+  const daily = async () => { try { await app.core.tick(); app.backup(14); if (cfg.reportDir) { const f = path.join(cfg.reportDir, 'SRV_Plus_Report.xlsx'); fs.writeFileSync(f + '.tmp', await app.core.report()); fs.renameSync(f + '.tmp', f); } } catch (e) { console.error('Backup/report failed:', e.message); } };
   createServer(app).listen(cfg.port, cfg.host, () => { console.log(`SRV+ is running at ${cfg.publicUrl || `http${cfg.tls ? 's' : ''}://localhost:${cfg.port}`}`); if (!cfg.secure && !['127.0.0.1', 'localhost'].includes(cfg.host) && !app.ctx.demo) console.warn('WARNING: open to the network without HTTPS. Passwords can be read on the network. Set TLS_CERT/TLS_KEY or use an HTTPS proxy before real use.'); });
   daily(); setInterval(daily, 36e5).unref();
 }
