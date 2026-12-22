@@ -24,7 +24,7 @@ Employee benefits portal, English and Arabic. Node 22, no third-party packages. 
 
 - This repository is public. Never commit names, emails, VISA numbers, codes, keys or the trial file. `private/` is ignored by git.
 - Never change the storage name `K` in `public/demo.js` unless the data shape changes: it would erase people's trial data.
-- After every change: `npm test`, `npm run build:demo`, push `main`, then publish `dist/` to `gh-pages`. Open copies update by themselves within about a minute of the deployment (`version.json`).
+- After every change: `npm test`, push `main`, then run `tools/publish-demo.sh`. Open copies update by themselves within about a minute of the deployment (`version.json`).
 
 ## Waiting for
 
