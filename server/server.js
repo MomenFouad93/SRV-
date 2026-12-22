@@ -9,7 +9,8 @@ export function createServer(app, conf = cfg) {
   const name = conf.secure ? '__Host-srv' : 'srv', H = { ...HEAD, ...(conf.secure ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}) };
   const cookie = (v, age) => `${name}=${v}; Path=/; HttpOnly; SameSite=Strict${conf.secure ? '; Secure' : ''}; Max-Age=${age}`;
   const sso = conf.entra ? oidc(conf, app) : null, stat = new Map(), pub = path.join(conf.root, 'public');
-  for (const f of fs.readdirSync(pub)) if (TYPES[path.extname(f)] && f !== 'demo.js') stat.set('/' + f, path.join(pub, f)); stat.set('/', path.join(pub, 'index.html')); for (const f of ['qr', 'xlsx', 'pptx']) stat.set(`/${f}.js`, path.join(conf.root, 'core', f + '.js'));
+  for (const f of fs.readdirSync(pub)) if (TYPES[path.extname(f)] && f !== 'demo.js') stat.set('/' + f, path.join(pub, f)); stat.set('/', path.join(pub, 'index.html')); const page = f => { const b = fs.readFileSync(f); return f.endsWith('app.js') ? Buffer.from(b.toString().replace('__VER__', version())) : b; };
+  const version = () => { const h = crypto.createHash('sha1'); for (const f of new Set(stat.values())) h.update(fs.readFileSync(f)); return h.digest('hex').slice(0, 12); }; for (const f of ['qr', 'xlsx', 'pptx']) stat.set(`/${f}.js`, path.join(conf.root, 'core', f + '.js'));
   const fn = async (req, res) => {
     const send = (s, body, h = {}) => { res.writeHead(s, { ...H, ...h }); res.end(body); }, json = (s, o, h = {}) => send(s, JSON.stringify(o), { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...h });
     try {
@@ -17,9 +18,10 @@ export function createServer(app, conf = cfg) {
       const ip = (conf.trustProxy && (req.headers['x-forwarded-for'] || '').split(',').pop().trim().replace(/^\[(.*)\](:\d+)?$/, '$1').replace(/^(\d+\.\d+\.\d+\.\d+):\d+$/, '$1')) || req.socket.remoteAddress || '', ua = req.headers['user-agent'] || '';
       if (url.pathname === '/healthz') return json(200, { ok: true });
       if (sso && url.pathname.startsWith('/auth/')) { const r = await sso(url, ck, { ip, ua }); return send(302, '', { Location: r.to, 'Cache-Control': 'no-store', 'Set-Cookie': [...r.cookies || [], ...(r.session ? [cookie(r.session, 43200)] : [])] }); }
+      if (url.pathname === '/version.json') return json(200, { v: version(), files: [...stat.keys()].map(f => f.slice(1) || './') });
       if (!url.pathname.startsWith('/api/')) {
         if (!['GET', 'HEAD'].includes(req.method)) return json(405, { error: 'method' }); const f = stat.get(url.pathname); if (!f) return json(404, { error: 'notFound' });
-        const b = fs.readFileSync(f), tag = `"${crypto.createHash('sha1').update(b).digest('base64url')}"`; if (req.headers['if-none-match'] === tag) return send(304, '', { ETag: tag });
+        const b = page(f), tag = `"${crypto.createHash('sha1').update(b).digest('base64url')}"`; if (req.headers['if-none-match'] === tag) return send(304, '', { ETag: tag });
         return send(200, req.method === 'HEAD' ? '' : b, { 'Content-Type': TYPES[path.extname(f)], 'Cache-Control': 'no-cache', ETag: tag });
       }
       let body = {};

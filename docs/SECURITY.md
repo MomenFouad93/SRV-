@@ -8,7 +8,7 @@
 | First sign-in | A different random one-time code per person. It expires, and it stops working once the person sets a password |
 | Shared first password | Optional. Until a person signs in for the first time, a colleague who knows their VISA number could sign in as them. Use it for a trial and start all accounts quickly, or use different codes. It is never used for accounts with extra access |
 | Joiners and leavers | Only administrators add, import or remove employees. Removing one ends every session and stops the card at once |
-| Wrong passwords | Account locked for 15 minutes after 5 tries. A browser the person already used keeps working, so nobody can lock out a colleague on purpose. Failures per network address are also limited |
+| Wrong passwords | After 3 wrong tries (3 to 10 in Settings) the account locks. An administrator gets a message, opens it, and can send a personal one-time code. Administrators' own accounts reopen after 15 minutes so they cannot all be locked out. Another person's wrong tries do not stop a browser the employee already used. Failures per network address are also limited |
 | Two-step sign-in | Authenticator app codes. Settings can require it for administrators |
 | Sessions | Random token, stored hashed. HttpOnly and SameSite=Strict cookie, idle limit, 12-hour maximum |
 | Permissions | Checked on the server for every request. Refusals are logged |

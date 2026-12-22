@@ -7,11 +7,13 @@ Employee addresses come from the `Email Address` column of the employee sheet, o
 | When | Who gets the email |
 |---|---|
 | An employee sends a request, asks a question, redeems points or suggests a benefit | Everyone who can handle requests: the administrators, and anyone you give the request permission |
+| An account locks, or someone asks for help to sign in | The administrators |
+| An administrator unlocks an account or sends a new code | That employee, with the one-time code |
 | HR decides on a request | That employee |
 | Someone saves a favourite or uses the card at a shop (both off by default) | Everyone who can handle requests |
 | An administrator posts news and ticks "Email employees about it now" | Everyone who can see that item, as hidden recipients (BCC) |
 
-Switch each alert on or off in Admin > Settings > Email alerts. "Send me a test email" checks the connection. Alerts to HR contain the request number, its type and the employee's name. No message contains amounts, reasons or documents. If the item has a start date, the email goes out on that day. When the mail service is down, SRV+ waits and tries again; failed messages can be sent again from Settings.
+Switch each alert on or off in Admin > Settings > Email alerts. "Send me a test email" checks the connection. Alerts to HR contain the request number, its type and the employee's name. No message contains amounts, reasons or documents. Only the sign-in message contains a one-time code. If the item has a start date, the email goes out on that day. When the mail service is down, SRV+ waits and tries again; failed messages can be sent again from Settings.
 
 ## Way 1: Outlook on your computer (for the trial)
 
