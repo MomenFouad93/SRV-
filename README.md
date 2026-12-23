@@ -1,6 +1,6 @@
 # SRV+
 
-Employee benefits portal, in English and Arabic: flexi wallet, offers, announcements, requests to HR, a QR employee card, analysis and an audit trail.
+Employee benefits portal, in English and Arabic: flexi wallet, offers, announcements, requests to HR, a QR employee card, an assistant that answers questions about the system, analysis and an audit trail.
 
 **Demo (invented people):** https://momenfouad93.github.io/SRV-/
 

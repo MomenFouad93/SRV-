@@ -6,7 +6,7 @@ Employee addresses come from the `Email Address` column of the employee sheet, o
 
 | When | Who gets the email |
 |---|---|
-| An employee sends a request, asks a question, redeems points or suggests a benefit | Everyone who can handle requests: the administrators, and anyone you give the request permission |
+| An employee sends a request, asks a question or suggests a benefit | Everyone who can handle requests: the administrators, and anyone you give the request permission |
 | An account locks, or someone asks for help to sign in | The administrators |
 | An administrator unlocks an account or sends a new code | That employee, with the one-time code |
 | HR decides on a request | That employee |

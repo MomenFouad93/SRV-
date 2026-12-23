@@ -17,6 +17,7 @@
 | Stored data | Every record, audit entry and file is encrypted with AES-256-GCM. The key is kept outside the data folder |
 | Audit trail | Append-only in the database. Entries are chained with a keyed hash, so an edited, reordered or deleted entry in the middle is detected. Export it regularly to a separate place to detect removal of the newest entries |
 | Browser | Strict content security policy, no inline scripts, no outside resources, no framing |
+| Assistant | Searches inside the page over what the person is already allowed to see. Typed questions are not sent anywhere and not stored; the audit trail records only that a question was asked and whether an answer was found. Voice uses the browser's own speech service (Google, Microsoft or Apple), so IT can block the microphone if policy requires it |
 | Employee card | Signed code that changes every minute. A shop sees a first name and an initial only |
 | Uploads | PDF, PNG, JPG and WebP only, checked by content, up to 5 MB |
 
