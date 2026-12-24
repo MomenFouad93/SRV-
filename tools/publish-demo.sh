@@ -7,7 +7,7 @@ git fetch -q origin gh-pages
 W=$(mktemp -d)
 git worktree add -q --detach "$W" FETCH_HEAD
 trap 'git worktree remove --force "$W"' EXIT
-find "$W" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+find "$W" -mindepth 1 -maxdepth 1 ! -name .git ! -name next -exec rm -rf {} +
 cp -r dist/. "$W"
 git -C "$W" add -A
 if git -C "$W" diff --cached --quiet; then echo "Nothing new to publish."; exit 0; fi

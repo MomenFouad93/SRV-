@@ -2,6 +2,8 @@
 
 Read this first when continuing the project.
 
+There is a parallel version, SRV+ Next: branch `next`, live at https://momenfouad93.github.io/SRV-/next/ . `main` is the original; change it only when Momen asks for the original. Publishing keeps the `next/` folder.
+
 ## State (23 Dec 2026, version 1.3)
 
 Employee benefits portal, English and Arabic. Node 22, no third-party packages. Public demo: https://momenfouad93.github.io/SRV-/ (branch `gh-pages`, built from `dist/`).
