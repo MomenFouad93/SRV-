@@ -19,3 +19,11 @@ test('answers from long text HR adds, only with what the person can see, and nev
   const off = o => ask(o[0], { me: { ...me, settings: { ...me.settings, sections: { ...me.settings.sections, ...o[1] } } }, data: { ...data, ...o[2] } }); assert.ok(!off(['pet insurance', { requests: false }]).acts.some(a => a[0] === 'askhr')); assert.match(off(['offers', { offers: false }, { offers: [] }]).text, /switched off/);
   for (const q of ['', '   ', '؟؟؟', '<img src=x onerror=1>', 'a'.repeat(5000), '((((', '\u202e', '🙂', 'srv', '0', null, undefined]) assert.equal(typeof A(q).text, 'string'); assert.equal(A('عايز اموت').kind, 'care'); assert.equal(A('I want to die').kind, 'care');
 });
+
+test('ratings and the end of the flexi year: natural wording, no wrong triggers', () => {
+  const d = { ...data, wallet: { ...data.wallet, free: 16200, daysLeft: 7 }, offers: data.offers.map((o, i) => ({ ...o, rating: i < 3 ? { avg: 5 - i, n: 4 } : null })) }, Q = q => ask(q, { me, data: d });
+  for (const q of ['when does my flexi expire', 'last day to use flexi', 'الفليكسي هيخلص امتى', 'اخر يوم للفليكسي', 'رصيدي هيخلص امتى']) assert.match(Q(q).text, /31/, q);
+  for (const q of ['which offer has the best rating', 'top rated offers', 'احسن عرض متقيم', 'ايه اعلى العروض تقييما']) assert.equal(Q(q).items[0]?.id, d.offers[0].id, q);
+  for (const q of ['how do I rate an offer', 'ازاي اقيم عرض']) assert.match(Q(q).text, /without your name|بدون اسمك/, q);
+  for (const q of ['end of year party', 'year end bonus', 'school year end', 'مصاريف اخر سنة', 'feedback about my manager', 'عايز اقدم تقييم لمديري']) assert.doesNotMatch(Q(q).text, /31 (Dec|ديس)|without your name|بدون اسمك/, q);
+});

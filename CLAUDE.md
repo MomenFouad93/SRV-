@@ -1,4 +1,8 @@
-# SRV+ project notes
+# SRV+ Next project notes (branch `next`)
+
+Parallel version asked for on 24 Dec 2026. The original stays on `main` and at https://momenfouad93.github.io/SRV-/ . This branch is published to https://momenfouad93.github.io/SRV-/next/ and has its own browser storage. Do not merge into `main` until Momen says so.
+
+What is different: shorter home; offers and marketplace are one place (`#hub/market`, `#offers` redirects); flexi reminder before 31 December (`remindDays`, `tick()`); star ratings only after use, shown from 3 ratings on, HR sees no names; life shortcuts moved into the assistant.
 
 Read this first when continuing the project.
 
@@ -29,7 +33,7 @@ Employee benefits portal, English and Arabic. Node 22, no third-party packages. 
 
 - This repository is public. Never commit names, emails, VISA numbers, codes, keys or the trial file. `private/` is ignored by git.
 - Never change the storage name `K` in `public/demo.js` unless the data shape changes: it would erase people's trial data.
-- After every change: `npm test`, push `main`, then run `tools/publish-demo.sh`. Open copies update by themselves within about a minute of the deployment (`version.json`).
+- After every change: `npm test`, push this branch (`next`), then run `tools/publish-demo.sh`. Open copies update by themselves within about a minute of the deployment (`version.json`).
 
 ## Waiting for
 

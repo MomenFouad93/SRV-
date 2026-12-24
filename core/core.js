@@ -26,8 +26,8 @@ export const defaultSettings = () => ({
   policyEn: '1. Every eligible employee has a fixed flexi budget for the benefit year.\n2. The budget can be spent only in the three baskets shown in the wallet.\n3. Requests are sent through SRV+ with the amount, the date needed and the reason.\n4. HR records the decision on every request here.\n\nPlaceholder text. Replace it with the approved HR policy.',
   policyAr: '1. لكل موظف مستحق ميزانية فليكسي ثابتة لسنة المزايا.\n2. تُصرف الميزانية في الباقات الثلاث الموضحة في المحفظة فقط.\n3. تُرسل الطلبات من خلال ‎SRV+‎ مع المبلغ والتاريخ المطلوب والسبب.\n4. تسجل الموارد البشرية قرارها على كل طلب هنا.\n\nنص مؤقت يُستبدل بسياسة الموارد البشرية المعتمدة.',
   sections: { news: true, offers: true, benefits: true, wallet: true, card: true, requests: true, suggest: true, likes: true },
-  cardMode: 'live', sessionMin: 30, mfaAdmins: false, maxTries: 3, replyDays: 0, codeDays: 30, initialMode: 'code', initialPassword: '',
-  notify: { flexi: true, interest: true, suggestion: true, question: true, access: true, wish: false, redeem: false, decision: true }
+  cardMode: 'live', sessionMin: 30, mfaAdmins: false, maxTries: 3, replyDays: 0, remindDays: 60, codeDays: 30, initialMode: 'code', initialPassword: '',
+  notify: { flexi: true, interest: true, suggestion: true, question: true, access: true, wish: false, redeem: false, decision: true, remind: true }
 });
 export const defaultRoles = () => [
   { id: 'admin', en: 'Administrator', ar: 'مدير النظام', perms: PERMS, system: true },
@@ -65,6 +65,10 @@ export function createCore(ctx) {
     const used = r2(Object.values(spent).reduce((a, b) => a + b, 0)), pending = r2((await db.all('tickets')).filter(t => t.userId === u.id && t.type === 'flexi' && t.year === s.year && OPEN.includes(t.status)).reduce((a, t) => a + t.amount, 0));
     return { year: s.year, budget: u.budget, spent, used, pending, left: r2(u.budget - used), free: r2(u.budget - used - pending) };
   };
+  // Days until 31 December of the benefit year, in Cairo.
+  const daysLeft = s => Math.round((Date.parse(`${s.year}-12-31`) - Date.parse(cairo(ctx.now()))) / DAY);
+  const reminding = (s, free) => { const d = daysLeft(s); return s.sections.wallet && s.remindDays > 0 && free > 0 && d >= 0 && d <= s.remindDays; };
+  const mayRate = (o, uid, red, tickets) => !o.private && (red.some(x => x.offerId === o.id && x.userId === uid) || tickets.some(t => t.offerId === o.id && t.userId === uid && t.approved > 0 && ['approved', 'closed'].includes(t.status)));
   const notify = async (userId, kind, p) => { const n = await db.get('notifs', userId) || { id: userId, list: [] }; n.list = [{ id: random(9), at: ctx.now(), kind, ...p, read: false }, ...n.list].slice(0, 50); await db.put('notifs', n); };
   const email = async (to, subject, body, bcc) => { await db.put('outbox', { id: random(9), at: ctx.now(), to, bcc, subject, body, status: 'queued', tries: 0 }); ctx.mail?.(); };
   const holders = async perm => { const out = []; for (const u of await db.all('users')) if (u.active && (await permsOf(u)).includes(perm)) out.push(u); return out; };
@@ -146,14 +150,15 @@ export function createCore(ctx) {
 
   // ---------- employee ----------
   R('GET /data', 'self', async q => {
-    const { user: u, s } = q, sec = s.sections, [offers, news, benefits, likes, wish, tickets, red] = await Promise.all(['offers', 'news', 'benefits', 'likes', 'wish', 'tickets', 'redemptions'].map(c => db.all(c)));
+    const { user: u, s } = q, sec = s.sections, [offers, news, benefits, likes, wish, tickets, red, rates] = await Promise.all(['offers', 'news', 'benefits', 'likes', 'wish', 'tickets', 'redemptions', 'ratings'].map(c => db.all(c)));
     const show = (on, a) => on ? a.filter(i => visible(i, u)).map(({ audience, createdBy, updatedBy, announced, mail, ...x }) => x) : [];
+    const w = sec.wallet ? await wallet(u, s) : null, score = o => { const a = rates.filter(x => x.offerId === o.id), m = a.find(x => x.userId === u.id); return { rating: a.length >= 3 ? { avg: Math.round(a.reduce((n, x) => n + x.stars, 0) / a.length * 10) / 10, n: a.length } : null, mine: m ? { stars: m.stars, text: m.text } : null, canRate: mayRate(o, u.id, red, tickets) }; };
     return {
-      wallet: sec.wallet ? await wallet(u, s) : null, benefits: show(sec.benefits, benefits).sort((a, b) => a.order - b.order),
+      wallet: w && { ...w, daysLeft: daysLeft(s), remind: reminding(s, w.free) }, benefits: show(sec.benefits, benefits).sort((a, b) => a.order - b.order),
       news: show(sec.news, news).sort((a, b) => b.pinned - a.pinned || b.created - a.created),
-      offers: show(sec.offers, offers).map(o => ({ ...o, likes: likes.filter(l => l.offerId === o.id).length, liked: likes.some(l => l.offerId === o.id && l.userId === u.id), wished: wish.some(l => l.offerId === o.id && l.userId === u.id), used: red.filter(r => r.offerId === o.id && r.userId === u.id).length })).sort((a, b) => b.pinned - a.pinned || b.created - a.created),
+      offers: show(sec.offers, offers).map(o => ({ ...o, likes: likes.filter(l => l.offerId === o.id).length, liked: likes.some(l => l.offerId === o.id && l.userId === u.id), wished: wish.some(l => l.offerId === o.id && l.userId === u.id), used: red.filter(r => r.offerId === o.id && r.userId === u.id).length, ...score(o) })).sort((a, b) => b.pinned - a.pinned || b.created - a.created),
       tickets: tickets.filter(t => t.userId === u.id).map(({ decidedBy, ...t }) => ({ ...t, comments: t.comments.filter(c => !c.internal).map(({ by, internal, ...c }) => ({ ...c, mine: by === u.id })) })).sort((a, b) => b.created - a.created),
-      redemptions: red.filter(r => r.userId === u.id).sort((a, b) => b.at - a.at), notifs: (await db.get('notifs', u.id))?.list || []
+      redemptions: red.filter(r => r.userId === u.id).sort((a, b) => b.at - a.at), notifs: ((await db.get('notifs', u.id))?.list || []).filter(n => sec.wallet || n.kind !== 'flexi.remind')
     };
   });
   R('POST /notifs/read', 'self', async q => { const n = await db.get('notifs', q.user.id); if (n) { n.list.forEach(x => x.read = true); await db.put('notifs', n); } });
@@ -163,6 +168,14 @@ export function createCore(ctx) {
     if (has) await db.del(coll, id); else { await db.put(coll, { id, userId: q.user.id, offerId: o.id, at: ctx.now() }); if (coll === 'wish' && q.s.notify.wish) await tellAdmins(q.s, 'wish', 'wish', { by: q.user.id, name: q.user.name, ref: o.titleEn || o.titleAr, refAr: o.titleAr }, `Wishlist: ${o.titleEn || o.titleAr}`); }
     await audit(q, on + (has ? '.remove' : ''), o.id, o.titleEn || o.titleAr); return { on: !has };
   });
+  // Only people who used an offer can rate it. Colleagues see the average from three ratings on; HR sees stars and comments without names.
+  R('POST /offers/:id/rate', 'self', async q => {
+    const o = await seeOffer(q, q.id), id = `${q.user.id}:${o.id}`; if (!mayRate(o, q.user.id, await db.all('redemptions'), await db.all('tickets'))) throw new Err(400, 'rate');
+    if (q.body.stars === 0) { await db.del('ratings', id); await audit(q, 'offer.rate.remove', o.id, o.titleEn || o.titleAr); return; } const stars = Number(q.body.stars); if (!Number.isInteger(stars) || stars < 1 || stars > 5) bad('stars');
+    await db.put('ratings', { id, userId: q.user.id, offerId: o.id, stars, text: str(q.body.text, 500), at: ctx.now() }); await audit(q, 'offer.rate', o.id, o.titleEn || o.titleAr);
+  });
+  R('GET /admin/ratings', 'insights.view', async () => { const rates = await db.all('ratings'); return { ratings: (await db.all('offers')).map(o => { const a = rates.filter(x => x.offerId === o.id); return { id: o.id, en: o.titleEn || o.titleAr, ar: o.titleAr || o.titleEn, n: a.length, avg: a.length ? Math.round(a.reduce((n, x) => n + x.stars, 0) / a.length * 10) / 10 : 0, stars: [5, 4, 3, 2, 1].map(k => a.filter(x => x.stars === k).length), comments: a.filter(x => x.text).map(({ stars, text }) => ({ stars, text })).sort((x, y) => x.stars - y.stars || x.text.localeCompare(y.text)) }; }).filter(x => x.n >= 3).sort((x, y) => x.avg - y.avg) }; // below three, the audit trail would give away who wrote it
+  }, { read: true });
   R('POST /track', 'self', async q => {
     const ev = Array.isArray(q.body.events) ? q.body.events.slice(0, 40) : []; const k = 'trk|' + q.user.id; if (limited(k, 60, 5 * MIN)) return; strike(k); const priv = new Set(ev.length ? [...await db.all('offers'), ...await db.all('benefits')].filter(x => x.private).map(x => x.id) : []); // private items, such as counselling, leave no trace of who opened them
     for (const e of ev) { const a = oneOf(e?.k, ['tab', 'click', 'offer', 'news', 'dwell', 'ask']), t = str(e.t, 60); if (!/^[\w.:/+-]*$/.test(t) || priv.has(t.split(':').pop())) continue; if (['offer', 'dwell'].includes(a) && !await db.get('offers', t)) continue; await audit(q, 'view.' + a, t, a === 'dwell' ? Math.min(600, Math.max(0, Math.round(Number(e.s) || 0))) : ''); }
@@ -273,7 +286,7 @@ export function createCore(ctx) {
   R('DELETE /admin/users/:id', 'users.manage', async q => {
     const u = await db.get('users', q.id); if (!u) throw new Err(404, 'notFound'); if (u.id === q.user.id) bad('self'); if (u.role === 'admin') await keepAdmin(u);
     for (const t of await db.all('tickets')) if (t.userId === u.id && OPEN.includes(t.status)) { await db.put('tickets', { ...t, status: 'closed', updated: ctx.now(), closedAt: ctx.now() }); await audit(q, 'ticket.closed', t.id, 'employee left'); }
-    for (const c of ['likes', 'wish']) for (const x of await db.all(c)) if (x.userId === u.id) await db.del(c, x.id); await db.del('notifs', u.id); await endSessions(u.id); await closeAccess(q, u.id, 'removed');
+    for (const c of ['likes', 'wish']) for (const x of await db.all(c)) if (x.userId === u.id) await db.del(c, x.id); for (const x of await db.all('ratings')) if (x.userId === u.id) { await db.del('ratings', x.id); await db.put('ratings', { ...x, id: 'gone:' + random(9), userId: '' }); } await db.del('notifs', u.id); await endSessions(u.id); await closeAccess(q, u.id, 'removed');
     await db.put('leavers', { id: u.id, name: u.name, dept: u.dept, at: ctx.now(), by: q.user.id }); await db.del('users', u.id); await audit(q, 'user.remove', u.id, u.name);
   }, { adminOnly: true });
   R('POST /admin/users/:id/:op', 'users.manage', async q => {
@@ -317,7 +330,7 @@ export function createCore(ctx) {
   R('GET /admin/settings', 'settings.manage', async q => { const o = await db.all('outbox'); return { settings: { ...q.s, initialPassword: q.perms.includes('users.manage') ? q.s.initialPassword : '' }, mail: { recent: o.sort((a, b) => b.at - a.at).slice(0, 15).map(m => ({ at: m.at, to: m.bcc ? m.bcc.length : m.to, subject: m.subject, status: m.status, error: m.error })), mode: ctx.mailMode || 'off', queued: o.filter(x => x.status === 'queued').length, sent: o.filter(x => x.status === 'sent').length, failed: o.filter(x => x.status === 'failed').length } }; });
   R('POST /admin/settings', 'settings.manage', async q => {
     const s = q.s, b = { ...s, ...q.body }, flags = (o, d, was) => Object.fromEntries(Object.keys(d).map(k => [k, !!((o || {})[k] ?? was[k])])); stale(s.rev, b.rev); const D = defaultSettings();
-    const n = { id: 'main', rev: (s.rev || 0) + 1, currency: str(b.currency, 5) || 'EGP', defaultBudget: num(b.defaultBudget), year: Math.floor(num(b.year, 2100)), baskets: s.baskets.map((x, i) => ({ id: x.id, en: str(b.baskets?.[i]?.en, 60) || x.en, ar: str(b.baskets?.[i]?.ar, 60) || x.ar })), policyEn: str(b.policyEn, 10000), policyAr: str(b.policyAr, 10000), sections: flags(b.sections, D.sections, s.sections), notify: flags(b.notify, D.notify, s.notify), cardMode: oneOf(b.cardMode, ['live', 'static']), sessionMin: Math.min(240, Math.max(5, Math.floor(num(b.sessionMin)))), initialMode: oneOf(b.initialMode ?? s.initialMode, ['code', 'shared']), initialPassword: str(b.initialPassword, 40) || s.initialPassword, maxTries: Math.min(10, Math.max(3, Math.floor(num(b.maxTries)))), replyDays: Math.min(60, Math.floor(num(b.replyDays))), codeDays: Math.min(90, Math.max(1, Math.floor(num(b.codeDays)))), mfaAdmins: !!b.mfaAdmins };
+    const n = { id: 'main', rev: (s.rev || 0) + 1, currency: str(b.currency, 5) || 'EGP', defaultBudget: num(b.defaultBudget), year: Math.floor(num(b.year, 2100)), baskets: s.baskets.map((x, i) => ({ id: x.id, en: str(b.baskets?.[i]?.en, 60) || x.en, ar: str(b.baskets?.[i]?.ar, 60) || x.ar })), policyEn: str(b.policyEn, 10000), policyAr: str(b.policyAr, 10000), sections: flags(b.sections, D.sections, s.sections), notify: flags(b.notify, D.notify, s.notify), cardMode: oneOf(b.cardMode, ['live', 'static']), sessionMin: Math.min(240, Math.max(5, Math.floor(num(b.sessionMin)))), initialMode: oneOf(b.initialMode ?? s.initialMode, ['code', 'shared']), initialPassword: str(b.initialPassword, 40) || s.initialPassword, maxTries: Math.min(10, Math.max(3, Math.floor(num(b.maxTries)))), replyDays: Math.min(60, Math.floor(num(b.replyDays))), remindDays: Math.min(180, Math.floor(num(b.remindDays))), codeDays: Math.min(90, Math.max(1, Math.floor(num(b.codeDays)))), mfaAdmins: !!b.mfaAdmins };
     if (n.year < 2020) bad('number'); if (n.initialMode === 'shared' && n.initialPassword.replace(/[^A-Za-z0-9]/g, '').length < 4) bad('initial'); await db.put('settings', n); await audit(q, 'settings.update', '', Object.keys(n).filter(k => k !== 'rev' && JSON.stringify(n[k]) !== JSON.stringify(s[k])).map(k => k === 'initialPassword' ? 'first password changed' : `${k}: ${JSON.stringify(s[k]).slice(0, 80)} > ${JSON.stringify(n[k]).slice(0, 80)}`).join('; '));
   });
 
@@ -398,7 +411,13 @@ export function createCore(ctx) {
     ssoLogin: (q, mail) => locked(async () => { const u = (await db.all('users')).find(x => x.email === String(mail).toLowerCase()); if (!u || !u.active) { await audit(q, 'login.failed', '', 'Microsoft account not in SRV+'); return null; } return openSession(q, u, 'Microsoft account'); }),
     report: async () => writeXlsx(await report(range({ query: {} }, 90), await settings())),
     // Hourly: announces items whose start date has arrived.
-    tick: () => locked(async () => { const q = { s: await settings(), user: { id: '' }, ip: 'system', ua: '' }; for (const n of await db.all('news')) if (n.status === 'live' && n.announced === false && await announce(q, n, !!n.mail)) await db.put('news', { ...n, announced: true, mail: false }); }),
+    tick: () => locked(async () => { const q = { s: await settings(), user: { id: '' }, ip: 'system', ua: '' }; for (const n of await db.all('news')) if (n.status === 'live' && n.announced === false && await announce(q, n, !!n.mail)) await db.put('news', { ...n, announced: true, mail: false });
+      // Flexi reminder: once when the period starts, then at 30 and 7 days.
+      const s = q.s, d = daysLeft(s); if (!reminding(s, 1)) return; const stage = [7, 30, s.remindDays].filter(x => x <= s.remindDays && x >= d).sort((a, b) => a - b)[0], spent = {}, to = [];
+      for (const l of await db.all('ledger')) if (l.year === s.year) spent[l.userId] = (spent[l.userId] || 0) + l.amount; for (const t of await db.all('tickets')) if (t.type === 'flexi' && t.year === s.year && OPEN.includes(t.status)) spent[t.userId] = (spent[t.userId] || 0) + t.amount;
+      for (const u of await db.all('users')) { if (!u.active || u.budget - (spent[u.id] || 0) <= 0) continue; const id = `${u.id}:${s.year}`, had = await db.get('reminded', id); if (had && had.stage <= stage) continue; await db.put('reminded', { id, stage }); await notify(u.id, 'flexi.remind', { ref: String(s.year), type: String(d) }); if (s.notify.remind && u.email) to.push(u.email); }
+      for (let i = 0; i < to.length; i += 100) await email('', `SRV+ | Your ${s.year} flexi budget`, `The ${s.year} flexi year ends on 31 December and you still have budget to use. Open SRV+ to see your balance and ideas.\n\nتنتهي سنة الفليكسي ${s.year} يوم 31 ديسمبر وما زال لديك رصيد. افتح \u200eSRV+\u200e لترى رصيدك والأفكار.`, to.slice(i, i + 100)); if (to.length) await audit(q, 'email.remind', '', `${to.length} people, ${d} days left`);
+    }),
     async init() { if (!await db.get('settings', 'main')) await db.put('settings', defaultSettings()); for (const r of defaultRoles()) if (r.system || !await db.get('settings', 'main') || !(await db.get('counters', 'init'))) await db.put('roles', r); await db.put('counters', { id: 'init', n: 1 }); }
   };
 }
